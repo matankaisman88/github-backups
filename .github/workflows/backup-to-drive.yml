@@ -92,7 +92,7 @@ jobs:
       - name: Compress bundles
         run: |
           set -euo pipefail
-          ARCHIVE="/tmp/all_repos_backup_$(date -u +%Y-%m-%d_%H-%M).tar.gz"
+          ARCHIVE="/tmp/all_repos_backup.tar.gz"
           tar -czf "$ARCHIVE" -C "$WORK_DIR/bundles" .
           rm -rf "$WORK_DIR/bundles"
           echo "ARCHIVE=$ARCHIVE" >> "$GITHUB_ENV"
@@ -110,11 +110,8 @@ jobs:
           fi
           echo "Uploaded and verified $name ($local_size bytes)."
 
-      - name: Delete archives older than 14 days
-        run: rclone delete --min-age 14d "$DRIVE_DEST" --include 'all_repos_backup_*.tar.gz'
-
       - name: Clean up
         if: always()
         run: |
-          rm -rf "$WORK_DIR" /tmp/all_repos_backup_*.tar.gz
+          rm -rf "$WORK_DIR" /tmp/all_repos_backup.tar.gz
           rm -f ~/.config/rclone/rclone.conf

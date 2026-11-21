@@ -6,8 +6,9 @@ from the Actions tab.
 
 Each run clones every repository with `--mirror`, writes a verified `git bundle`
 (all branches and tags), packs the bundles into
-`all_repos_backup_<YYYY-MM-DD_HH-MM>.tar.gz`, and uploads it to `GitHubBackups/`
-in Google Drive. Archives older than 14 days are deleted.
+`all_repos_backup.tar.gz`, and uploads it to `GitHubBackups/` in Google Drive,
+replacing the previous file. Only the latest backup is kept (Drive keeps earlier
+versions of the file for a limited time under "Manage versions").
 
 ## Required secrets
 
@@ -20,7 +21,7 @@ in Google Drive. Archives older than 14 days are deleted.
 
 ```bash
 # 1. Download an archive from Google Drive (or: rclone copy gdrive:GitHubBackups/<file> .)
-mkdir restore && tar -xzf all_repos_backup_2026-11-21_02-00.tar.gz -C restore
+mkdir restore && tar -xzf all_repos_backup.tar.gz -C restore
 
 # 2. Clone any repository from its bundle (owner/repo is stored as owner__repo)
 git clone restore/<owner>__<repo>.bundle <repo>
