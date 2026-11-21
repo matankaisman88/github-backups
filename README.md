@@ -33,3 +33,17 @@ git push --mirror origin
 ```
 
 Check a bundle without cloning it: `git bundle verify <owner>__<repo>.bundle`.
+
+## Email notifications (optional)
+
+After every run an email says whether the Drive file was updated or the run failed.
+Add these repository secrets (Gmail example; use an
+[app password](https://myaccount.google.com/apppasswords), not your normal password):
+
+| Secret | Value |
+| --- | --- |
+| `SMTP_USERNAME` | Gmail address that sends the mail |
+| `SMTP_PASSWORD` | Gmail app password |
+| `NOTIFY_EMAIL` | Optional recipient; defaults to `SMTP_USERNAME` |
+
+Without the first two, the email step is skipped and the backup is unaffected.

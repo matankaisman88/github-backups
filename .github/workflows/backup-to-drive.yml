@@ -110,6 +110,46 @@ jobs:
           fi
           echo "Uploaded and verified $name ($local_size bytes)."
 
+      - name: Send email notification
+        if: always()
+        continue-on-error: true   # a mail problem must never fail the backup
+        env:
+          JOB_STATUS: ${{ job.status }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          NOTIFY_EMAIL: ${{ secrets.NOTIFY_EMAIL }}
+        run: |
+          if [ -z "$SMTP_USERNAME" ] || [ -z "$SMTP_PASSWORD" ]; then
+            echo "SMTP_USERNAME / SMTP_PASSWORD not set - skipping email."; exit 0
+          fi
+          python3 - <<'PY'
+          import os, smtplib, ssl, glob
+          from email.message import EmailMessage
+          from datetime import datetime, timezone
+          status = os.environ["JOB_STATUS"]
+          user = os.environ["SMTP_USERNAME"]
+          to = os.environ.get("NOTIFY_EMAIL") or user
+          now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+          archive = os.environ.get("ARCHIVE", "")
+          size = f"{os.path.getsize(archive)/1e6:.1f} MB" if archive and os.path.exists(archive) else "n/a"
+          msg = EmailMessage()
+          if status == "success":
+              msg["Subject"] = "GitHub backup completed - Drive file updated"
+              body = (f"The GitHub backup finished successfully at {now}.\n"
+                      f"File updated in Google Drive: GitHubBackups/all_repos_backup.tar.gz ({size})\n")
+          else:
+              msg["Subject"] = f"GitHub backup {status.upper()}"
+              body = f"The GitHub backup run ended with status '{status}' at {now}. The Drive file may NOT have been updated.\n"
+          msg.set_content(body + "\nRun details: " + os.environ["RUN_URL"] + "\n")
+          msg["From"] = user
+          msg["To"] = to
+          with smtplib.SMTP_SSL("smtp.gmail.com", 465, context=ssl.create_default_context()) as srv:
+              srv.login(user, os.environ["SMTP_PASSWORD"])
+              srv.send_message(msg)
+          print("Notification email sent.")
+          PY
+
       - name: Clean up
         if: always()
         run: |
