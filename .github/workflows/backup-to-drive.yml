@@ -1,0 +1,120 @@
+name: Backup GitHub repos to Google Drive
+
+on:
+  schedule:
+    - cron: '0 2 * * *'   # daily at 02:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backup-to-drive
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      WORK_DIR: /tmp/gh-backup
+      DRIVE_DEST: gdrive:GitHubBackups/
+    steps:
+      - name: Validate secrets
+        env:
+          BACKUP_GH_TOKEN: ${{ secrets.BACKUP_GH_TOKEN }}
+          RCLONE_CONFIG_DATA: ${{ secrets.RCLONE_CONFIG_DATA }}
+        run: |
+          missing=0
+          [ -z "$BACKUP_GH_TOKEN" ]    && { echo "::error::Secret BACKUP_GH_TOKEN is not set"; missing=1; }
+          [ -z "$RCLONE_CONFIG_DATA" ] && { echo "::error::Secret RCLONE_CONFIG_DATA is not set"; missing=1; }
+          exit $missing
+
+      - name: Install rclone and jq
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq jq unzip
+          curl -fsSL https://rclone.org/install.sh | sudo bash
+          rclone version
+
+      - name: Configure rclone
+        env:
+          RCLONE_CONFIG_DATA: ${{ secrets.RCLONE_CONFIG_DATA }}
+        run: |
+          mkdir -p ~/.config/rclone
+          printf '%s\n' "$RCLONE_CONFIG_DATA" > ~/.config/rclone/rclone.conf
+          chmod 600 ~/.config/rclone/rclone.conf
+          rclone lsd gdrive: > /dev/null
+          echo "Google Drive remote 'gdrive' is reachable."
+
+      - name: Mirror every repository into a verified bundle
+        env:
+          GH_TOKEN: ${{ secrets.BACKUP_GH_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$WORK_DIR/bundles" "$WORK_DIR/mirrors"
+          page=1; total=0; failed=0
+          while :; do
+            resp=$(curl -fsSL \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/user/repos?per_page=100&affiliation=owner&page=$page")
+            count=$(jq 'length' <<<"$resp")
+            [ "$count" -eq 0 ] && break
+            while IFS=$'\t' read -r full_name clone_url; do
+              name=${full_name//\//__}
+              mirror="$WORK_DIR/mirrors/$name.git"
+              bundle="$WORK_DIR/bundles/$name.bundle"
+              echo "::group::$full_name"
+              auth_url="https://x-access-token:${GH_TOKEN}@${clone_url#https://}"
+              if git clone --mirror --quiet "$auth_url" "$mirror"; then
+                if [ -z "$(git -C "$mirror" for-each-ref)" ]; then
+                  echo "::warning::$full_name is empty - skipped"
+                elif git -C "$mirror" bundle create "$bundle" --all \
+                     && git -C "$mirror" bundle verify "$bundle" > /dev/null; then
+                  echo "Bundle OK: $(du -h "$bundle" | cut -f1)"
+                  total=$((total+1))
+                else
+                  echo "::error::Bundle failed for $full_name"; rm -f "$bundle"; failed=$((failed+1))
+                fi
+              else
+                echo "::error::Clone failed for $full_name"; failed=$((failed+1))
+              fi
+              rm -rf "$mirror"   # delete raw mirror immediately
+              echo "::endgroup::"
+            done < <(jq -r '.[] | [.full_name, .clone_url] | @tsv' <<<"$resp")
+            page=$((page+1))
+          done
+          echo "Bundled $total repositories, $failed failures."
+          [ "$total" -gt 0 ] || { echo "::error::No repositories were bundled"; exit 1; }
+          [ "$failed" -eq 0 ] || exit 1
+
+      - name: Compress bundles
+        run: |
+          set -euo pipefail
+          ARCHIVE="/tmp/all_repos_backup_$(date -u +%Y-%m-%d_%H-%M).tar.gz"
+          tar -czf "$ARCHIVE" -C "$WORK_DIR/bundles" .
+          rm -rf "$WORK_DIR/bundles"
+          echo "ARCHIVE=$ARCHIVE" >> "$GITHUB_ENV"
+          ls -lh "$ARCHIVE"
+
+      - name: Upload to Google Drive and verify
+        run: |
+          set -euo pipefail
+          rclone copy "$ARCHIVE" "$DRIVE_DEST" --retries 3
+          name=$(basename "$ARCHIVE")
+          local_size=$(stat -c %s "$ARCHIVE")
+          remote_size=$(rclone ls "$DRIVE_DEST" --include "$name" | awk '{print $1}')
+          if [ "$remote_size" != "$local_size" ]; then
+            echo "::error::Upload verification failed (local=$local_size remote=${remote_size:-missing})"; exit 1
+          fi
+          echo "Uploaded and verified $name ($local_size bytes)."
+
+      - name: Delete archives older than 14 days
+        run: rclone delete --min-age 14d "$DRIVE_DEST" --include 'all_repos_backup_*.tar.gz'
+
+      - name: Clean up
+        if: always()
+        run: |
+          rm -rf "$WORK_DIR" /tmp/all_repos_backup_*.tar.gz
+          rm -f ~/.config/rclone/rclone.conf
