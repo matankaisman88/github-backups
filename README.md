@@ -1,7 +1,7 @@
 # github-backups
 
 A GitHub Actions workflow (`.github/workflows/backup-to-drive.yml`) backs up every
-repository you own to Google Drive, daily at 02:00 UTC, and can also be run by hand
+repository you own to Google Drive, daily at 02:17 UTC, and can also be run by hand
 from the Actions tab.
 
 Each run clones every repository with `--mirror`, writes a verified `git bundle`
