@@ -53,7 +53,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$WORK_DIR/bundles" "$WORK_DIR/mirrors"
-          page=1; total=0; failed=0
+          page=1; total=0; failed=0; idx=0
           while :; do
             resp=$(curl -fsSL \
               -H "Authorization: Bearer $GH_TOKEN" \
@@ -65,20 +65,24 @@ jobs:
               name=${full_name//\//__}
               mirror="$WORK_DIR/mirrors/$name.git"
               bundle="$WORK_DIR/bundles/$name.bundle"
-              echo "::group::$full_name"
+              # Logs of a public repo are public: never print private repo names.
+              echo "::add-mask::$full_name"
+              echo "::add-mask::${full_name#*/}"
+              idx=$((idx+1)); label="repo #$idx"
+              echo "::group::$label"
               auth_url="https://x-access-token:${GH_TOKEN}@${clone_url#https://}"
               if git clone --mirror --quiet "$auth_url" "$mirror"; then
                 if [ -z "$(git -C "$mirror" for-each-ref)" ]; then
-                  echo "::warning::$full_name is empty - skipped"
+                  echo "::warning::$label is empty - skipped"
                 elif git -C "$mirror" bundle create "$bundle" --all \
                      && git -C "$mirror" bundle verify "$bundle" > /dev/null; then
                   echo "Bundle OK: $(du -h "$bundle" | cut -f1)"
                   total=$((total+1))
                 else
-                  echo "::error::Bundle failed for $full_name"; rm -f "$bundle"; failed=$((failed+1))
+                  echo "::error::Bundle failed for $label"; rm -f "$bundle"; failed=$((failed+1))
                 fi
               else
-                echo "::error::Clone failed for $full_name"; failed=$((failed+1))
+                echo "::error::Clone failed for $label"; failed=$((failed+1))
               fi
               rm -rf "$mirror"   # delete raw mirror immediately
               echo "::endgroup::"
